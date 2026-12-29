@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local installer state
+.codex-rules.sha256
+.codex-rules.lock
+codex-rules-backups/
+
+# Operating systems
+.DS_Store
+Thumbs.db
