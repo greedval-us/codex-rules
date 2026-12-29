@@ -210,7 +210,7 @@ class InstallerTest(unittest.TestCase):
             ), self.assertRaises(ValueError):
                 install.get_rules(False)
         with patch.object(install, "urlopen", side_effect=TimeoutError("timeout")), \
-                patch.dict(os.environ, CODEX_HOME=str(self.home)), \
+                patch.object(os, "environ", dict(os.environ, CODEX_HOME=str(self.home))), \
                 patch.object(sys, "argv", ["install.py"]), redirect_stderr(io.StringIO()):
             self.assertEqual(install.main(), 2)
         self.assertEqual(self.snapshot(), before)
@@ -478,7 +478,7 @@ class InstallerTest(unittest.TestCase):
     def test_default_diff_prints_revision_and_does_not_write(self):
         sha = "a" * 40
         with patch.object(install, "fetch", side_effect=[sha.encode(), RULES]), \
-                patch.dict(os.environ, CODEX_HOME=str(self.home)), \
+                patch.object(os, "environ", dict(os.environ, CODEX_HOME=str(self.home))), \
                 patch.object(sys, "argv", ["install.py", "--diff"]), redirect_stdout(io.StringIO()) as output:
             self.assertEqual(install.main(), 1)
         self.assertIn("--ref " + sha, output.getvalue())
