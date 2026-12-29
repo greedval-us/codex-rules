@@ -50,7 +50,7 @@ cd codex-rules
 
 Из корня репозитория запусти `python -m unittest discover -s tests -v` (на macOS и Linux — `python3`). Тесты используют временные профили и имитируют ответы GitHub без сети.
 
-[GitHub Actions](.github/workflows/installer.yml) запускает тесты для pull request в `main` и после каждого push в `main`. На Windows, Linux и macOS используется Python 3.14. На Ubuntu 24.04 дополнительно проверяется минимальная версия Python 3.8. Для ручного запуска выбери **Actions → Installer tests → Run workflow**.
+[GitHub Actions](.github/workflows/installer.yml) запускает тесты для pull request в `main` и после каждого push в `main`. На Windows, Linux и macOS 15 (Intel, x86-64) используется Python 3.14. На Ubuntu 24.04 дополнительно проверяется минимальная версия Python 3.8. Для ручного запуска выбери **Actions → Installer tests → Run workflow**.
 
 ## Как заполнить проектный AGENTS.md
 
