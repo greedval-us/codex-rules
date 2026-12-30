@@ -7,24 +7,27 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import install
+import project
 
 
 ROOT = Path(__file__).resolve().parents[1]
 GLOBAL = ROOT / "global/AGENTS.md"
-TEMPLATE = ROOT / "templates/project/AGENTS.md"
 CONFLICT = re.compile(r"^\s*(?:<{7,}|={7,}|>{7,}|\|{7,})(?:\s|$)")
 FIELD = re.compile(r"\{\{[^{}\n]+\}\}")
 LINK = re.compile(r'\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+"[^"]*")?\)')
+
+
+def archive_files():
+    patterns = ("*.md", "*.py", ".gitattributes", ".gitignore", "LICENSE", "tests/*.py",
+                "global/*.md", "rules/*.md", "templates/*/*.md", ".github/workflows/*.y*ml")
+    return [file for pattern in patterns for file in ROOT.glob(pattern) if file.is_file()]
 
 
 def repository_files():
     if (ROOT / ".git").exists():
         names = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT)
         return [ROOT / name for name in names.decode("utf-8").split("\0") if name]
-    # В распакованном архиве Git может отсутствовать.
-    patterns = ("*.md", "*.py", ".gitattributes", ".gitignore", "tests/*.py",
-                "global/*.md", "templates/*/*.md", ".github/workflows/*.y*ml")
-    return [file for pattern in patterns for file in ROOT.glob(pattern) if file.is_file()]
+    return archive_files()
 
 
 def prose(lines):
@@ -90,8 +93,34 @@ class InstructionsTest(unittest.TestCase):
     def test_global_rules(self):
         install.validate_rules(GLOBAL.read_bytes())
 
+    def test_archive_includes_license_and_instructions(self):
+        files = set(archive_files())
+        self.assertIn(ROOT / "LICENSE", files)
+        self.assertTrue(set(self.documents) <= files)
+
     def test_template_fields(self):
-        check_template(TEMPLATE.read_text(encoding="utf-8"))
+        self.assertTrue({"project", "minimal", "module"} <= project.TEMPLATES.keys())
+        for name, file in project.TEMPLATES.items():
+            with self.subTest(template=name):
+                self.assertIn(file, self.documents)
+                check_template(file.read_text(encoding="utf-8"))
+
+    def test_project_rules(self):
+        required = {
+            "api", "database", "desktop", "frontend",
+            "laravel", "moonshine", "vue", "node", "electron", "unity", "ubuntu",
+        }
+        self.assertEqual(required - project.RULES.keys(), set(), "Отсутствуют наборы правил")
+        for name, file in project.RULES.items():
+            with self.subTest(rules=name):
+                self.assertIn(file, self.documents)
+                text = file.read_text(encoding="utf-8")
+                self.assertRegex(text, r"^# \S")
+                self.assertNotRegex(text, r"(?m)^##+ |\{\{|\}\}")
+        for template in project.TEMPLATES:
+            with self.subTest(template=template):
+                draft = project.assemble(template, project.RULES)
+                install.validate_rules(FIELD.sub("Значение", draft).encode("utf-8"))
 
     def test_markdown_headings(self):
         self.assertIn(ROOT / "README.md", self.documents)

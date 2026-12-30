@@ -34,8 +34,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - name: Run installer tests
-        run: python -m unittest -v tests.test_install
+      - name: Run installer and project draft tests
+        run: python -m unittest -v tests.test_install tests.test_project
 
   instructions:
     name: Instructions and repository files
