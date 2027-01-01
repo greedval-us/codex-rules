@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+import doctor
 import install
 import project
 
@@ -111,6 +112,8 @@ class InstructionsTest(unittest.TestCase):
             "laravel", "moonshine", "vue", "node", "electron", "unity", "ubuntu",
             "architecture", "testing", "grpc", "typescript", "nestjs", "inertia",
             "postgresql", "sqlite", "redis", "python",
+            "mysql", "security", "dependencies", "ci-cd", "contracts",
+            "documentation", "performance", "observability",
         }
         self.assertEqual(required - project.RULES.keys(), set(), "Отсутствуют наборы правил")
         for name, file in project.RULES.items():
@@ -123,6 +126,28 @@ class InstructionsTest(unittest.TestCase):
             with self.subTest(template=template):
                 draft = project.assemble(template, project.RULES)
                 install.validate_rules(FIELD.sub("Значение", draft).encode("utf-8"))
+
+    def test_catalog_has_no_repeated_instructions(self):
+        global_text = install.global_body(GLOBAL.read_bytes())
+        shared = "\n".join(project.sections(project.RULES))
+        seen, warnings = {}, []
+        doctor.inspect_lines(global_text, "global", seen, warnings)
+        doctor.inspect_lines(shared, "shared", seen, warnings)
+        self.assertEqual(warnings, [])
+        # Для уже устранённых пересечений проверяем полный набор модулей.
+        doctor.overlaps(global_text, shared, "", warnings)
+        for topic in ("ipc", "reproduce", "side-effects", "integration"):
+            self.assertNotIn("REVIEW_OVERLAP " + topic, warnings)
+
+    def test_stack_specific_profiles(self):
+        for name, modules in project.PRESETS.items():
+            with self.subTest(profile=name):
+                self.assertIn("dependencies", modules)
+                self.assertEqual("contracts" in modules, bool({"grpc", "api"} & set(modules)))
+                self.assertEqual("security" in modules, name != "unity")
+                self.assertFalse(set(modules) & {"mysql", "ci-cd", "documentation"})
+                self.assertEqual("observability" in modules, "node" in modules)
+                self.assertEqual("performance" in modules, name == "unity")
 
     def test_markdown_headings(self):
         self.assertIn(ROOT / "README.md", self.documents)

@@ -27,9 +27,16 @@
 | [frontend](rules/frontend.md) | Состояния экрана, формы, запоздалые ответы, фокус в диалогах |
 | [api](rules/api.md) | Контракты, права доступа, частичные обновления, повторные запросы |
 | [database](rules/database.md) | Ограничения, миграции, целостность данных при сбоях |
-| [desktop](rules/desktop.md) | Обмен между процессами, окна, настройки и запуск собранного приложения |
-| [architecture](rules/architecture.md) | Границы модулей, владельцы данных и совместимость контрактов |
-| [testing](rules/testing.md) | Воспроизведение ошибок, изоляция тестов и проверка побочных эффектов |
+| [desktop](rules/desktop.md) | Владельцы окон, настройки и запуск собранного приложения |
+| [architecture](rules/architecture.md) | Границы модулей, владельцы решений и направление зависимостей |
+| [testing](rules/testing.md) | Выбор теста, независимость сценариев и ожидание событий |
+| [security](rules/security.md) | Проверка доступа, смена учётной записи и отзыв сессии |
+| [dependencies](rules/dependencies.md) | Изменение пакетов, lock-файлы и чистая установка |
+| [ci-cd](rules/ci-cd.md) | Условия запуска workflow, права и публикация артефактов |
+| [contracts](rules/contracts.md) | Совместимость схем и порядок обновления потребителей |
+| [documentation](rules/documentation.md) | Проверка примеров, ссылок и источников инструкций |
+| [performance](rules/performance.md) | Воспроизводимые замеры времени и памяти |
+| [observability](rules/observability.md) | Связь событий в журналах и метки метрик |
 
 ### Наборы по технологиям
 
@@ -47,9 +54,10 @@
 | [nestjs](rules/nestjs.md) | Провайдеры, модули, транспорт и жизненный цикл подключений |
 | [inertia](rules/inertia.md) | Props страниц, частичные загрузки, формы и навигация |
 | [postgresql](rules/postgresql.md) | Блокировки, конкурентная запись и планы запросов |
+| [mysql](rules/mysql.md) | Режим SQL, сравнение строк, тестовые базы и восстановление после DDL |
 | [sqlite](rules/sqlite.md) | Драйверы, WAL, целостность и перенос файла |
 | [redis](rules/redis.md) | Сроки жизни ключей, очереди, блокировки и доступность |
-| [python](rules/python.md) | Интерпретаторы, CLI, файлы и внешние зависимости |
+| [python](rules/python.md) | Интерпретаторы, CLI, файлы и устройства |
 
 Выбирай наборы по задачам конкретного проекта. Например, для приложения на Vue с сервером Laravel добавь `vue laravel`. Если Node.js нужен только для запуска сборщика интерфейса, правила серверного процесса `node` можно пропустить. Добавляй `ubuntu`, когда проект включает настройку системы или обслуживание служб.
 
@@ -69,19 +77,23 @@ python project.py check ../dog
 
 ### Выбор правил
 
-Каждый профиль завершают `architecture` и `testing`. При следующем обновлении они появятся и в проектах с ранее установленными профилями. Для ручного выбора без профиля перечисли их явно, если они нужны.
+Каждый профиль завершают `dependencies`, `architecture` и `testing`. Для ручного выбора без профиля перечисли их явно, если они нужны. Обновление профиля меняет состав блока при следующей синхронизации. Дополнительные наборы из маркера сохраняются.
 
 | Профиль | Наборы перед общими разделами |
 | --- | --- |
-| `laravel-vue` | laravel, vue, frontend, api, database |
-| `laravel-admin` | laravel, moonshine, database |
-| `electron-vue` | electron, vue, frontend, desktop |
-| `node-api` | node, api, database |
-| `unity` | unity |
-| `laravel-inertia` | laravel, vue, frontend, api, database, inertia, typescript |
-| `electron-grpc` | electron, vue, frontend, desktop, grpc, typescript |
-| `node-grpc` | node, api, database, grpc, typescript |
-| `python-desktop` | desktop, frontend, api, python |
+| `laravel-vue` | laravel, vue, frontend, api, database, security, contracts |
+| `laravel-admin` | laravel, moonshine, database, security |
+| `electron-vue` | electron, vue, frontend, desktop, security |
+| `node-api` | node, api, database, security, contracts, observability |
+| `unity` | unity, performance |
+| `laravel-inertia` | laravel, vue, frontend, api, database, inertia, typescript, security, contracts |
+| `electron-grpc` | electron, vue, frontend, desktop, grpc, typescript, security, contracts |
+| `node-grpc` | node, api, database, grpc, typescript, security, contracts, observability |
+| `python-desktop` | desktop, frontend, api, python, security, contracts |
+
+Добавляй `mysql` к `database`, если MySQL используется хотя бы в одном окружении, включая тесты. Сохрани другие движки, если они тоже нужны. Подключай `ci-cd` для сборок, проверок и выпуска, `documentation` для сопровождаемых руководств. Вне базового состава добавляй `observability` при работе с журналами и метриками, `performance` для чувствительных к задержкам сценариев.
+
+Воспроизведение ошибки и отчёт о пропущенных проверках описаны в глобальных правилах. Модуль `testing` отвечает за выбор и независимость тестов. Порядок выпуска схем задаёт `contracts`, особенности протокола — `grpc`, проверку IPC — `electron`. При ручном выборе учитывай эти границы.
 
 Синхронизатор сохраняет профиль из маркера. Для смены профиля обнови клон codex-rules и один раз укажи новый состав. Например, для сервера NestJS с gRPC, PostgreSQL и Redis выполни следующие команды.
 
