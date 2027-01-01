@@ -145,6 +145,22 @@ class DoctorTest(unittest.TestCase):
             self.assertIn(warning, warnings)
         self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
 
+    def test_stack_suggestions_are_positive_signals(self):
+        manifest = self.app / "package.json"
+        manifest.write_bytes(b'{"dependencies":{"mysql2":"3","@grpc/grpc-js":"1"}}')
+        warnings = []
+        doctor.check_stack(self.app, {"grpc"}, "", warnings)
+        self.assertEqual(warnings, ["MISSING_MODULE contracts", "MISSING_MODULE mysql"])
+        manifest.write_bytes(b'{}')
+        warnings = []
+        doctor.check_stack(self.app, {"mysql"}, "", warnings)
+        self.assertEqual(warnings, [])
+
+    def test_local_limits_apply_to_global_checks(self):
+        warnings = []
+        doctor.overlaps("Проверь интеграции", "## Тесты\n- Проверь таймер", "Do not start DB", warnings)
+        self.assertEqual(warnings, ["REVIEW_LOCAL_LIMITS"])
+
     def test_cross_layer_duplicates_and_local_limits(self):
         self.connect()
         self.agents.write_bytes("- Правило\nAGENTS.local.md\n".encode() + self.block)

@@ -56,7 +56,7 @@ def overlaps(global_text, shared, local, warnings):
         hits = sum(bool(re.search(pattern, part, re.I)) for part in [global_text] + sections)
         if hits > 1:
             warnings.append("REVIEW_OVERLAP " + name)
-    if (re.search(r"интеграц|тестов\w+ БД", shared, re.I)
+    if (re.search(r"интеграц|тестов\w+ БД", global_text + "\n" + shared, re.I)
             and re.search(r"запрещ|нельзя|не запуска|не выполня|только .{0,40}сборк|\b(?:do not|never)\b",
                           local, re.I)):
         warnings.append("REVIEW_LOCAL_LIMITS")
@@ -83,6 +83,11 @@ def check_stack(root, selected, personal, warnings):
                 raise ValueError("Некорректный список зависимостей")
             deps.update(data.get(key, {}))
     detected = {module for package, module in PACKAGES.items() if package in deps}
+    # Положительные признаки. Отсутствие драйвера npm не исключает MySQL в PHP или CI.
+    if deps & {"mysql", "mysql2", "ext-pdo_mysql"}:
+        detected.add("mysql")
+    if "grpc" in detected:
+        detected.add("contracts")
     if (root / "ProjectSettings/ProjectVersion.txt").is_file():
         detected.add("unity")
     if (root / "tsconfig.json").is_file():
