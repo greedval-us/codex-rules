@@ -17,11 +17,15 @@ RULES = {p.stem: p for p in sorted(ROOT.glob("rules/*.md"))}
 
 
 PRESETS = {
-    "laravel-vue": ["laravel", "vue", "frontend", "api", "database"],
-    "laravel-admin": ["laravel", "moonshine", "database"],
-    "electron-vue": ["electron", "vue", "frontend", "desktop"],
-    "node-api": ["node", "api", "database"],
-    "unity": ["unity"],
+    "laravel-vue": ["laravel", "vue", "frontend", "api", "database", "architecture", "testing"],
+    "laravel-admin": ["laravel", "moonshine", "database", "architecture", "testing"],
+    "electron-vue": ["electron", "vue", "frontend", "desktop", "architecture", "testing"],
+    "node-api": ["node", "api", "database", "architecture", "testing"],
+    "unity": ["unity", "architecture", "testing"],
+    "laravel-inertia": ["laravel", "vue", "frontend", "api", "database", "inertia", "typescript", "architecture", "testing"],
+    "electron-grpc": ["electron", "vue", "frontend", "desktop", "grpc", "typescript", "architecture", "testing"],
+    "node-grpc": ["node", "api", "database", "grpc", "typescript", "architecture", "testing"],
+    "python-desktop": ["desktop", "frontend", "api", "python", "architecture", "testing"],
 }
 
 

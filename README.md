@@ -28,6 +28,8 @@
 | [api](rules/api.md) | Контракты, права доступа, частичные обновления, повторные запросы |
 | [database](rules/database.md) | Ограничения, миграции, целостность данных при сбоях |
 | [desktop](rules/desktop.md) | Обмен между процессами, окна, настройки и запуск собранного приложения |
+| [architecture](rules/architecture.md) | Границы модулей, владельцы данных и совместимость контрактов |
+| [testing](rules/testing.md) | Воспроизведение ошибок, изоляция тестов и проверка побочных эффектов |
 
 ### Наборы по технологиям
 
@@ -40,6 +42,14 @@
 | [electron](rules/electron.md) | Изоляция процессов, preload, IPC, навигация и нативные модули |
 | [unity](rules/unity.md) | Ассеты, GUID, префабы, сериализация и проверка сцен |
 | [ubuntu](rules/ubuntu.md) | Пакеты, службы, сохранение удалённого доступа и проверка работы сервиса |
+| [grpc](rules/grpc.md) | Схемы Protobuf, версии клиентов, отмена и потоки сообщений |
+| [typescript](rules/typescript.md) | Конфигурации компилятора, проверка внешних данных и типы контрактов |
+| [nestjs](rules/nestjs.md) | Провайдеры, модули, транспорт и жизненный цикл подключений |
+| [inertia](rules/inertia.md) | Props страниц, частичные загрузки, формы и навигация |
+| [postgresql](rules/postgresql.md) | Блокировки, конкурентная запись и планы запросов |
+| [sqlite](rules/sqlite.md) | Драйверы, WAL, целостность и перенос файла |
+| [redis](rules/redis.md) | Сроки жизни ключей, очереди, блокировки и доступность |
+| [python](rules/python.md) | Интерпретаторы, CLI, файлы и внешние зависимости |
 
 Выбирай наборы по задачам конкретного проекта. Например, для приложения на Vue с сервером Laravel добавь `vue laravel`. Если Node.js нужен только для запуска сборщика интерфейса, правила серверного процесса `node` можно пропустить. Добавляй `ubuntu`, когда проект включает настройку системы или обслуживание служб.
 
@@ -59,13 +69,27 @@ python project.py check ../dog
 
 ### Выбор правил
 
-| Профиль | Наборы в порядке применения |
+Каждый профиль завершают `architecture` и `testing`. При следующем обновлении они появятся и в проектах с ранее установленными профилями. Для ручного выбора без профиля перечисли их явно, если они нужны.
+
+| Профиль | Наборы перед общими разделами |
 | --- | --- |
 | `laravel-vue` | laravel, vue, frontend, api, database |
 | `laravel-admin` | laravel, moonshine, database |
 | `electron-vue` | electron, vue, frontend, desktop |
 | `node-api` | node, api, database |
 | `unity` | unity |
+| `laravel-inertia` | laravel, vue, frontend, api, database, inertia, typescript |
+| `electron-grpc` | electron, vue, frontend, desktop, grpc, typescript |
+| `node-grpc` | node, api, database, grpc, typescript |
+| `python-desktop` | desktop, frontend, api, python |
+
+Синхронизатор сохраняет профиль из маркера. Для смены профиля обнови клон codex-rules и один раз укажи новый состав. Например, для сервера NestJS с gRPC, PostgreSQL и Redis выполни следующие команды.
+
+```sh
+python project.py diff ../server --preset node-grpc --rules nestjs postgresql redis
+python project.py update ../server --preset node-grpc --rules nestjs postgresql redis
+python project.py check ../server
+```
 
 Можно выбрать отдельные наборы без профиля или дополнить профиль. Повторы удаляются. Для `diff` и `update` параметры `--preset` и `--rules` задают **весь новый состав**. Без обоих параметров используется сохранённый выбор.
 

@@ -109,6 +109,8 @@ class InstructionsTest(unittest.TestCase):
         required = {
             "api", "database", "desktop", "frontend",
             "laravel", "moonshine", "vue", "node", "electron", "unity", "ubuntu",
+            "architecture", "testing", "grpc", "typescript", "nestjs", "inertia",
+            "postgresql", "sqlite", "redis", "python",
         }
         self.assertEqual(required - project.RULES.keys(), set(), "Отсутствуют наборы правил")
         for name, file in project.RULES.items():

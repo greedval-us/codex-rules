@@ -85,3 +85,40 @@ class SyncTest(unittest.TestCase):
         self.path.write_bytes(project.render("-,vue", "\n").encode())
         sync.sync_one(self.root, *self.catalog[1:], True)
         self.assertEqual(project.parse(self.path.read_text(encoding="utf-8"))[1], "-,vue")
+
+    def test_published_profiles_and_existing_marker(self):
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as out:
+            out.comment = b"b" * 40
+            out.write(project.ROOT / "project.py", sync.ROOT + "project.py")
+            for path in project.RULES.values():
+                out.write(path, sync.ROOT + "rules/" + path.name)
+        _, presets, rules = sync.parse_catalog(stream.getvalue())
+        self.assertEqual(project.PRESETS, presets)
+        for name, items in presets.items():
+            with self.subTest(profile=name):
+                self.assertEqual(items[-2:], ["architecture", "testing"])
+                self.assertEqual(len(items), len(set(items)))
+                self.assertEqual(project.render(name, "\n"), project.render(name, "\n", presets, rules))
+
+        previous = {"electron-vue": ["electron", "vue", "frontend", "desktop"]}
+        selection = "electron-vue,database"
+        old = project.render(selection, "\n", previous)
+        self.path.write_bytes(("# App\n\n" + old + "\nLocal notes").encode())
+        self.assertEqual(sync.sync_one(self.root, presets, rules, True), "UPDATED")
+        self.assertEqual(self.path.read_bytes(),
+                         ("# App\n\n" + project.render(selection, "\n") + "\nLocal notes").encode())
+        self.assertEqual(sync.sync_one(self.root, presets, rules, True), "OK")
+
+    def test_technology_sets_are_opt_in(self):
+        for name, extra in {
+            "laravel-inertia": {"typescript", "inertia"},
+            "electron-grpc": {"typescript", "grpc"},
+            "node-grpc": {"typescript", "grpc"},
+            "python-desktop": {"python"},
+        }.items():
+            self.assertTrue(extra <= set(project.PRESETS[name]))
+        for name in ("laravel-vue", "electron-vue", "node-api", "unity"):
+            self.assertFalse(set(project.PRESETS[name]) & {
+                "grpc", "nestjs", "python", "inertia", "postgresql", "redis", "sqlite",
+            })
