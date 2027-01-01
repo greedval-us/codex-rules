@@ -283,11 +283,13 @@ def show_diff(old, rules, source):
             print("\n\\ Нет перевода строки в конце файла")
 
 
-def apply_rules(home, rules, managed, preview, force, diff, source):
+def apply_rules(home, rules, managed, preview, force, diff, source, *, expected=None):
     target = home / "AGENTS.md"
     state = home / ".codex-rules.sha256"
     old = read_optional(target)
     saved = read_optional(state)
+    if expected is not None and (old, saved) != expected:
+        raise ValueError("Профиль изменился во время синхронизации.")
     old_managed = old is not None and saved is not None and saved.strip() == digest(old).encode()
     # После отката локальный файл нельзя считать версией, установленной из репозитория.
     fingerprint = (("" if managed else "local:") + digest(rules) + "\n").encode("ascii")
@@ -337,9 +339,90 @@ def apply_rules(home, rules, managed, preview, force, diff, source):
         print(f"Правила установлены: {target}. Открой новую сессию Codex.")
     else:
         print(f"Контрольная сумма обновлена: {state}")
-    if not managed:
+    if not managed and expected is None:
         print("Восстановлены локальные правила. Замена потребует --force.")
     return 0
+
+
+GLOBAL_MARKER = "codex-rules-global:"
+GLOBAL_BLOCK = re.compile(
+    r"(?m)^<!-- codex-rules-global:start v1 ([a-f0-9]{64}) -->\r?\n"
+    r"([\s\S]*?)^<!-- codex-rules-global:end -->(?=\r?$)"
+)
+
+
+def codex_home():
+    root = os.environ.get("CODEX_HOME")
+    return Path(root).expanduser() if root else Path.home() / ".codex"
+
+
+def global_body(rules):
+    validate_rules(rules)
+    levels = read_optional(LOCAL.with_name("levels.md"))
+    if not levels:
+        raise ValueError("Нет локального описания уровней global/levels.md.")
+    body = rules.decode("utf-8-sig").rstrip() + "\n\n#" + levels.decode("utf-8").strip() + "\n"
+    body = body.replace("\r\n", "\n")
+    validate_rules(body.encode())
+    if GLOBAL_MARKER in body or "codex-rules:" in body or "\r" in body:
+        raise ValueError("Некорректный источник глобальных правил.")
+    return body
+
+
+def global_plan(old, rules, saved, initial=False):
+    text = (old or b"").decode("utf-8")
+    if "\x00" in text or "codex-rules:" in text:
+        raise ValueError("Проверь глобальный AGENTS.md и путь профиля.")
+    body = global_body(rules)
+    match = GLOBAL_BLOCK.search(text)
+    if GLOBAL_MARKER in text:
+        if (text.count(GLOBAL_MARKER) != 2 or not match
+                or digest(match[2].replace("\r\n", "\n").encode()) != match[1]):
+            raise ValueError("Повреждены маркеры или изменён глобальный блок.")
+        before, after = text[:match.start()], text[match.end():]
+        newline = "\r\n" if "\r\n" in match[0] else "\n"
+    elif not initial:
+        raise ValueError("Сначала подключи глобальный блок через install.py --merge.")
+    else:
+        # Мигрируем целый файл только при известной контрольной сумме установщика.
+        managed = old is not None and saved and saved.strip() == digest(old).encode()
+        newline = "\r\n" if "\r\n" in text else "\n"
+        before = "" if managed else text
+        if before:
+            before += newline if before.endswith("\n") else newline * 2
+        after = newline
+    header = f"<!-- codex-rules-global:start v1 {digest(body.encode())} -->"
+    block = (header + "\n" + body + "<!-- codex-rules-global:end -->").replace("\n", newline)
+    new = (before + block + after).encode()
+    if len(new) > LIMIT:
+        raise ValueError("Глобальный AGENTS.md превысит 1 МиБ.")
+    return new
+
+
+def sync_global(home, rules, apply=False, *, initial=False, diff=False):
+    if home.exists() and is_redirect(home.lstat()):
+        raise ValueError("Ожидался локальный профиль без перенаправления.")
+    target = home / "AGENTS.md"
+    state = home / ".codex-rules.sha256"
+    override = home / "AGENTS.override.md"
+    if (read_optional(override) or b"").strip():
+        raise ValueError("Активен глобальный AGENTS.override.md.")
+    old, saved = read_optional(target), read_optional(state)
+    new = global_plan(old, rules, saved, initial)
+    if new == old:
+        return "OK"
+    if diff:
+        show_diff(old, new, "AGENTS.md (глобальный блок)")
+    if not apply:
+        return "OUTDATED"
+    with writer_lock(home):
+        if (read_optional(override) or b"").strip():
+            raise ValueError("Профиль изменился во время синхронизации.")
+        # Локальная метка защищает смешанный файл от обычной полной установки.
+        apply_rules(home, new, False, False, True, False, "global/AGENTS.md", expected=(old, saved))
+        if read_optional(target) != new:
+            raise ValueError("Глобальный файл изменился после записи.")
+    return "UPDATED"
 
 
 def install(home, rules, check=False, force=False, diff=False, restore=None):
@@ -369,6 +452,7 @@ def main():
             stream.reconfigure(encoding=encoding, errors="backslashreplace")
 
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--merge", action="store_true", help="Обновить только глобальный блок")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--local", action="store_true", help="взять global/AGENTS.md без сети")
     source.add_argument("--ref", metavar="REF", help="ветка, тег или полный SHA коммита GitHub")
@@ -382,14 +466,20 @@ def main():
     if args.list_backups and (args.check or args.diff or args.force):
         parser.error("--list-backups используется отдельно")
     try:
-        root = os.environ.get("CODEX_HOME")
-        home = Path(root).expanduser() if root else Path.home() / ".codex"
+        home = codex_home()
+        if args.merge and (args.restore or args.list_backups or args.force):
+            parser.error("--merge несовместим с --restore, --list-backups и --force")
         if args.list_backups:
             return list_backups(home)
         rules = None
         if args.restore is None:
             ref = "main" if args.diff and not args.local and args.ref is None else args.ref
             rules = get_rules(args.local, ref)
+        if args.merge:
+            status = sync_global(home, rules, not (args.check or args.diff),
+                                 initial=True, diff=args.diff)
+            print(status)
+            return int(status == "OUTDATED")
         return install(home, rules, check=args.check, force=args.force,
                        diff=args.diff, restore=args.restore)
     except (OSError, ValueError, HTTPException, RuntimeError) as error:

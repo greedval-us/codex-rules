@@ -35,7 +35,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Run installer, project and local sync tests
-        run: python -m unittest -v tests.test_install tests.test_project tests.test_sync_projects
+        run: python -m unittest -v tests.test_install tests.test_project tests.test_sync_projects tests.test_doctor
 
   instructions:
     name: Instructions and repository files
