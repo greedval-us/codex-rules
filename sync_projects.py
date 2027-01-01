@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import zipfile
+from contextlib import redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from urllib.request import urlopen
@@ -17,6 +18,7 @@ from urllib.request import urlopen
 if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import install
 import project
 from install import LIMIT, REPO, is_redirect, read_optional
 
@@ -26,7 +28,7 @@ ROOT = "codex-rules-main/"
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 
 
-def parse_catalog(data):
+def parse_catalog(data, include_global=False):
     if len(data) > 8 * LIMIT:
         raise ValueError("Архив больше 8 МиБ")
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -34,6 +36,7 @@ def parse_catalog(data):
         if not re.fullmatch("[a-f0-9]{40}", revision):
             raise ValueError("Не найдена ревизия main")
         rules = {}
+        global_rules = None
         presets = None
         total = 0
         for entry in archive.infolist():
@@ -41,13 +44,18 @@ def parse_catalog(data):
                 continue
             path = entry.filename[len(ROOT):]
             match = re.fullmatch(r"rules/([a-z0-9_-]+)\.md", path)
-            if path != "project.py" and not match:
+            if path != "project.py" and not match and not (include_global and path == "global/AGENTS.md"):
                 continue
             total += entry.file_size
             if total > 4 * LIMIT or entry.file_size > LIMIT:
                 raise ValueError("Превышен размер правил")
             text = archive.read(entry).decode("utf-8").replace("\r\n", "\n")
-            if path == "project.py":
+            if path == "global/AGENTS.md":
+                if global_rules is not None:
+                    raise ValueError("Повторный глобальный файл")
+                global_rules = text.encode()
+                install.global_body(global_rules)
+            elif path == "project.py":
                 # Разбираем только литерал PRESETS. Код из архива не исполняется.
                 for node in ast.parse(text).body:
                     if (isinstance(node, ast.Assign) and len(node.targets) == 1
@@ -69,12 +77,34 @@ def parse_catalog(data):
                     or not isinstance(items, list) or not items
                     or any(not isinstance(item, str) or item not in rules for item in items)):
                 raise ValueError("Повреждён профиль в main")
+        if include_global:
+            if not global_rules:
+                raise ValueError("Нет global/AGENTS.md в main")
+            return revision, presets, rules, global_rules
         return revision, presets, rules
 
 
-def download():
+def download(include_global=False):
     with urlopen(URL, timeout=45) as response:
-        return parse_catalog(response.read(8 * LIMIT + 1))
+        return parse_catalog(response.read(8 * LIMIT + 1), include_global)
+
+
+def configuration(path):
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    home = None
+    if isinstance(data, dict):
+        if set(data) != {"projects", "global_home"} or not isinstance(data["global_home"], str):
+            raise ValueError("Нужны projects и global_home")
+        home = Path(data["global_home"])
+        if not home.is_absolute():
+            raise ValueError("Нужен абсолютный путь global_home")
+        data = data["projects"]
+    if not isinstance(data, list) or not data or not all(
+            isinstance(p, str) and Path(p).is_absolute() for p in data):
+        raise ValueError("Нужен непустой список абсолютных путей")
+    if len(set(map(Path, data))) != len(data) or home in map(Path, data):
+        raise ValueError("Пути не должны повторяться")
+    return data, home
 
 
 def check_index(root):
@@ -125,9 +155,15 @@ def sync_one(root, presets, rules, apply):
     return "UPDATED"
 
 
-def synchronize(paths, catalog, apply):
-    revision, presets, rules = catalog
+def synchronize(paths, catalog, apply, home=None):
+    revision, presets, rules = catalog[:3]
     result = {"revision": revision, "projects": {}}
+    if home is not None:
+        try:
+            with redirect_stdout(io.StringIO()):
+                result["global"] = install.sync_global(home, catalog[3], apply)
+        except (OSError, ValueError) as error:
+            result["global"] = f"ERROR {error}"
     for path in paths:
         try:
             status = sync_one(Path(path), presets, rules, apply)
@@ -144,11 +180,9 @@ def main():
     parser.add_argument("--log", type=Path, help="Локальный журнал JSON Lines")
     args = parser.parse_args()
     try:
-        paths = json.loads(args.config.read_text(encoding="utf-8-sig"))
-        if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
-            raise ValueError("Нужен непустой список путей")
-        report = synchronize(paths, download(), args.apply)
-        values = report["projects"].values()
+        paths, home = configuration(args.config)
+        report = synchronize(paths, download(home is not None), args.apply, home)
+        values = [*report["projects"].values(), report.get("global", "OK")]
         code = 2 if any(v.startswith("ERROR") for v in values) else int("OUTDATED" in values)
     except Exception as error:
         report = {"error": f"{type(error).__name__}: {error}"}
