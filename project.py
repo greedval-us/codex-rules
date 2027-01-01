@@ -25,13 +25,13 @@ PRESETS = {
 }
 
 
-def sections(rules):
+def sections(rules, sources=None):
     parts = []
     for name in dict.fromkeys(rules):
-        if name not in RULES:
+        if name not in (RULES if sources is None else sources):
             raise ValueError(f"Не найден набор правил: {name}")
         # У каждого набора один заголовок H1. В черновике он становится разделом H2.
-        block = RULES[name].read_text(encoding="utf-8").rstrip()
+        block = (RULES[name].read_text(encoding="utf-8") if sources is None else sources[name]).rstrip()
         title, _, content = block.partition("\n")
         if (not re.match(r"^# \S", title) or not re.search(r"(?m)^- \S", content)
                 or re.search(r"(?m)^#+ |^<{7}|^={7}|^>{7}|\{\{|\}\}|\0", content)):
@@ -57,11 +57,11 @@ def checksum(selection, body):
     return digest((selection + "\n" + body.replace("\r\n", "\n")).encode())
 
 
-def render(selection, newline):
+def render(selection, newline, presets=PRESETS, sources=None):
     preset, *extra = selection.split(",")
-    if preset != "-" and preset not in PRESETS:
+    if preset != "-" and preset not in presets:
         raise ValueError(f"Неизвестный профиль: {preset}")
-    parts = sections(PRESETS.get(preset, []) + extra)
+    parts = sections(presets.get(preset, []) + extra, sources)
     body = "\n\n".join(parts) + "\n"
     if not parts or MARKER in body or not re.fullmatch(r"[\w.,-]+", selection):
         raise ValueError("Проверь имена и содержимое наборов правил.")
@@ -81,7 +81,7 @@ def verified(match):
     return checksum(selection, body) == expected
 
 
-def plan(args, old, state):
+def plan(args, old, state, *, presets=PRESETS, sources=None):
     text = (old or b"").decode("utf-8")
     if "\0" in text:
         raise ValueError("AGENTS.md должен быть текстовым файлом UTF-8.")
@@ -114,9 +114,11 @@ def plan(args, old, state):
     else:
         if not preset and not selected:
             selection = match[1]
-        block = render(selection, newline)
+        if sources is not None:
+            newline = "\r\n" if "\r\n" in previous else "\n"
+        block = render(selection, newline, presets, sources)
         if not verified(match):
-            if args.command in ("diff", "update") and previous != block:
+            if sources is None and args.command in ("diff", "update") and previous != block:
                 show_diff(previous.encode(), block.encode(), "codex-rules")
             raise ValueError("Общий блок изменён вручную. Сохрани правки вне блока "
                              "и восстанови исходный блок перед обновлением.")
@@ -160,16 +162,21 @@ def run_project(args, root):
         else:
             print("OUTDATED")
         return 1
+    write_update(path, old, new, previous if args.command == "update" else None)
+    print(f"Обновлён {path}")
+    return 0
+
+
+def write_update(path, old, new, previous):
+    state = path.parent / ".codex-rules"
     check_state(state)
     with writer_lock(state):
         if read_optional(path) != old:
             raise ValueError("AGENTS.md изменился во время операции.")
-        if previous is not None and args.command == "update":
+        if previous is not None:
             target = state / (parse(new.decode())[2] + ".bak")
             save(target, previous.encode(), read_optional(target))
         save(path, new, old)
-    print(f"Обновлён {path}")
-    return 0
 
 
 def check_state(state):
