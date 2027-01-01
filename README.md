@@ -96,6 +96,33 @@ python project.py check ../dog
 
 Код выхода `0` означает успех, `1` — отличия при проверке или предпросмотре, `2` — ошибку или конфликт. Для `audit` отсутствие файла или блока также даёт `1`, ошибки имеют приоритет.
 
+## Локальная синхронизация из GitHub
+
+[sync_projects.py](sync_projects.py) получает один публичный ZIP-снимок `greedval-us/codex-rules` из `main`. Скрипт читает тексты из `rules/` и список профилей из литерала `PRESETS` в `project.py`. Он не исполняет код из архива. Токен GitHub и обновление локального клона не нужны. Изменения глобального файла, шаблонов и самого синхронизатора не устанавливаются.
+
+Создай вне Git файл `projects.json` со списком абсолютных путей к уже подключённым проектам. Например, `["D:/Projects/example", "D:/Projects/example-client"]`. Для каждой рабочей копии нужен отдельный путь. Используй только доверенные каталоги.
+
+```powershell
+python sync_projects.py "$env:LOCALAPPDATA\CodexRulesSync\projects.json"
+python sync_projects.py "$env:LOCALAPPDATA\CodexRulesSync\projects.json" --apply
+```
+
+По умолчанию скрипт только проверяет файлы. С `--apply` он использует наборы из маркера каждого проекта, сохраняет предыдущий блок в `.codex-rules/` и заменяет только общий раздел. Локальный Git используется для проверки индекса. Скрипт не добавляет файлы в индекс, не создаёт коммиты и PR. Перед своим коммитом проверь `git diff -- AGENTS.md`.
+
+При недоступности GitHub или повреждении архива запись не начинается. Если отсутствуют маркеры, изменена контрольная сумма, есть `AGENTS.override.md` или обновляемый файл уже подготовлен к коммиту, проверь сообщение для этой папки. Остальные проекты обрабатываются независимо. Код завершения `0` означает успех, `1` — доступны изменения в режиме проверки, `2` — ошибка. Для локального журнала добавь `--log путь-к-файлу.jsonl`.
+
+### Управление установленной задачей Windows
+
+Если задача `CodexRules-LocalSync` установлена, она использует отдельные копии `sync_projects.py`, `project.py` и `install.py` в `%LOCALAPPDATA%\CodexRulesSync`. После изменения кода синхронизатора обнови эти копии вручную. Для обновления текстов общих правил этого не требуется.
+
+```powershell
+Get-ScheduledTaskInfo -TaskName CodexRules-LocalSync
+Get-Content "$env:LOCALAPPDATA\CodexRulesSync\sync.jsonl" -Tail 1
+Start-ScheduledTask -TaskName CodexRules-LocalSync
+```
+
+Для отката сначала приостанови задачу командой `Disable-ScheduledTask -TaskName CodexRules-LocalSync`, дождись завершения активного запуска и выполни `python project.py rollback путь-к-проекту`. Пока в основной ветке остаётся то же обновление, следующая синхронизация снова его применит. Для возобновления выполни `Enable-ScheduledTask -TaskName CodexRules-LocalSync`.
+
 ## Как собрать черновик
 
 Скачай [архив main](https://github.com/greedval-us/codex-rules/archive/refs/heads/main.zip) и распакуй его или используй локальный клон. Выполни команды из папки с [project.py](project.py). Нужен Python 3.8+ без сторонних библиотек. На macOS и Linux используй `python3`.
