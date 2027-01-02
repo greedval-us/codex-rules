@@ -8,10 +8,10 @@ import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple, Tuple
 
 import install
 import project
-import sync_projects as sync
 
 
 BOOST = re.compile(r"<laravel-boost-guidelines>.*?</laravel-boost-guidelines>", re.S)
@@ -106,6 +106,7 @@ def check_stack(root, selected, personal, warnings):
                 ["git", "cat-file", "blob", "HEAD:composer.json"], cwd=root, timeout=10,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 env=dict(os.environ, GIT_NO_LAZY_FETCH="1"),
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if result.returncode:
                 warnings.append("VERIFY_COMMITTED_BOOST")
@@ -124,12 +125,20 @@ def check_stack(root, selected, personal, warnings):
                 warnings.append(f"MISSING_DOCUMENT line:{number}")
 
 
-def audit(paths, home, catalog, limit=24000):
-    revision, presets, rules, global_rules = catalog
-    report = {"revision": revision, "projects": {}}
-    global_info = report["global"] = {"warnings": []}
-    global_text = ""
-    baseline = {}
+class Snapshot(NamedTuple):
+    # Только для сравнения в памяти. В отчёт и журнал суммы не попадают.
+    file: str
+    protected: Tuple[str, str, str, str]
+
+
+def snapshot(data, block, local=None, profile=""):
+    before, after = data.split(block[0].encode(), 1)
+    protected = (install.digest(before), install.digest(after),
+                 install.digest(local) if local is not None else "", profile)
+    return Snapshot(install.digest(data), protected)
+
+
+def audit_global(home, global_rules, limit, global_info, snapshots):
     reason = "GLOBAL_UNREADABLE"
     try:
         data = install.read_optional(home / "AGENTS.md") or b""
@@ -138,7 +147,6 @@ def audit(paths, home, catalog, limit=24000):
             global_info["warnings"].append("SIZE")
         text = data.decode("utf-8")
         block = install.GLOBAL_BLOCK.search(text)
-        inspect_lines(text, "personal", baseline, global_info["warnings"], block)
         if (install.read_optional(home / "AGENTS.override.md") or b"").strip():
             reason = "GLOBAL_OVERRIDE"
         elif install.GLOBAL_MARKER not in text:
@@ -146,10 +154,28 @@ def audit(paths, home, catalog, limit=24000):
         else:
             reason = "CHECK_GLOBAL_BLOCK"
         global_info["status"] = install.sync_global(home, global_rules)
-        global_text = text
+        if not block:
+            raise ValueError("Нет блока")
+        baseline = {}
+        inspect_lines(text, "personal", baseline, global_info["warnings"], block)
+        if snapshots is not None:
+            snapshots[home] = snapshot(data, block)
+        return text, baseline
     except (ValueError, OSError):
         global_info["status"] = "ERROR"
         global_info["warnings"].append(reason)
+        return "", {}
+
+
+def audit(paths, home, catalog, limit=24000, *, snapshots=None, check_project=None):
+    if check_project is None:
+        from sync_projects import sync_one as check_project
+    revision, presets, rules = catalog[:3]
+    report = {"revision": revision, "projects": {}}
+    global_text, baseline = "", {}
+    if home is not None:
+        report["global"] = {"warnings": []}
+        global_text, baseline = audit_global(home, catalog[3], limit, report["global"], snapshots)
     for path in paths:
         root = Path(path)
         warnings = []
@@ -172,7 +198,7 @@ def audit(paths, home, catalog, limit=24000):
                 reason = "CHECKSUM_MISMATCH"
                 raise ValueError(reason)
             reason = "CHECK_PROFILE_OR_INDEX"
-            info["status"] = sync.sync_one(root, presets, rules, False)
+            info["status"] = check_project(root, presets, rules, False)
             info["bytes"] = len(data)
             if len(data) > limit:
                 warnings.append("SIZE")
@@ -187,13 +213,16 @@ def audit(paths, home, catalog, limit=24000):
             seen = baseline.copy()
             inspect_lines(text, "project", seen, warnings, block)
             reason = "LOCAL_UNREADABLE"
-            local = (install.read_optional(root / "AGENTS.local.md") or b"").decode("utf-8")
+            local_data = install.read_optional(root / "AGENTS.local.md")
+            local = (local_data or b"").decode("utf-8")
             if local and "AGENTS.local.md" not in personal:
                 warnings.append("LOCAL_NOT_REFERENCED")
             inspect_lines(local, "local", seen, warnings)
             overlaps(global_text, block[3], local, warnings)
             reason = "CHECK_MANIFEST"
             check_stack(root, set(modules), personal, warnings)
+            if snapshots is not None:
+                snapshots[root] = snapshot(data, block, local_data, block[1])
         except (OSError, ValueError, subprocess.SubprocessError):
             # Не выводим исключения с фрагментами приватных файлов.
             info["status"] = "ERROR"
@@ -202,6 +231,8 @@ def audit(paths, home, catalog, limit=24000):
 
 
 def main():
+    import sync_projects as sync
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--all", action="store_true", help="Прочитать список CodexRulesSync")
     parser.add_argument("--config", type=Path, help="Путь к projects.json")
