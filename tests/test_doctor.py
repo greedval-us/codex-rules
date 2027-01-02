@@ -119,6 +119,103 @@ class DoctorTest(unittest.TestCase):
                 sync.parse_catalog(snapshot(rules), True)
             self.assertEqual(len(sync.parse_catalog(snapshot(rules))), 3)
 
+    def test_scheduled_sync_downloads_once_and_keeps_private_data_out_of_log(self):
+        self.connect()
+        prefix = "\ufeff# Private project\r\n- AGENTS.local.md\n".encode()
+        suffix = b"\r\nKeep this line"
+        self.agents.write_bytes(prefix + self.block + suffix)
+        private = self.app / "AGENTS.local.md"
+        private.write_bytes(b"- PRIVATE_VALUE\n- PRIVATE_VALUE\n")
+        config = self.root / "config.json"
+        config.write_bytes(json.dumps(dict(projects=[str(self.app)], global_home=str(self.home))).encode())
+        log = self.root / "sync.jsonl"
+        catalog = sync.parse_catalog(snapshot(UPDATED), True)
+        catalog[2]["vue"] = "# Vue\n- Update"
+        command = ["sync_projects.py", str(config), "--log", str(log)]
+        self.output.seek(0)
+        self.output.truncate()
+        for flags, code in [([], 1), (["--apply"], 0), (["--apply"], 0)]:
+            with patch("sys.argv", command + flags), patch("sync_projects.download", return_value=catalog) as fetch:
+                self.assertEqual(sync.main(), code)
+                fetch.assert_called_once_with(True)
+            if not flags:
+                self.assertEqual(self.agents.read_bytes(), prefix + self.block + suffix)
+        lines = log.read_text(encoding="utf-8")
+        self.assertEqual(lines, self.output.getvalue())
+        for value in ("PRIVATE_VALUE", "Private project", "Keep this line", install.digest(private.read_bytes())):
+            self.assertNotIn(value, lines)
+        preview, applied, repeated = map(json.loads, lines.splitlines())
+        self.assertNotIn("after", preview["doctor"])
+        self.assertEqual(applied["global"], "UPDATED")
+        self.assertEqual(applied["projects"][str(self.app)], "UPDATED")
+        self.assertEqual(repeated["projects"][str(self.app)], "OK")
+        for phase, expected in [("before", "OUTDATED"), ("after", "OK")]:
+            audit = applied["doctor"][phase]
+            self.assertEqual(audit["revision"], applied["revision"])
+            self.assertEqual(audit["global"]["status"], expected)
+            row = audit["projects"][str(self.app)]
+            self.assertEqual(row["status"], expected)
+            self.assertIn("DUPLICATE local:1 local:2", row["warnings"])
+        self.assertEqual(self.agents.read_bytes(), prefix + project.render("demo", "\n", *catalog[1:3]).encode() + suffix)
+
+    def test_broken_manifest_blocks_only_its_project_without_global_profile(self):
+        bad = self.root / "bad"
+        bad.mkdir()
+        (bad / "AGENTS.md").write_bytes(self.block)
+        (bad / "package.json").write_bytes(b"private invalid json")
+        self.catalog[2]["vue"] = "# Vue\n- Changed"
+        with patch("install.sync_global", side_effect=AssertionError):
+            result = sync.synchronize([bad, self.app], self.catalog[:3], True)
+        self.assertNotIn("global", result["doctor"]["before"])
+        self.assertEqual(result["projects"][str(bad)], "ERROR CHECK_MANIFEST")
+        self.assertNotIn("private invalid json", json.dumps(result))
+        self.assertEqual((bad / "AGENTS.md").read_bytes(), self.block)
+        self.assertEqual(result["projects"][str(self.app)], "UPDATED")
+
+    def test_edits_between_audit_and_write_are_preserved(self):
+        self.connect()
+        local = self.app / "AGENTS.local.md"
+        self.catalog[2]["vue"] = "# Vue\n- Changed"
+        original = sync.apply_checked
+
+        def edit(*args):
+            local.write_bytes(b"new private instruction")
+            return original(*args)
+
+        with patch("sync_projects.apply_checked", side_effect=edit):
+            result = sync.synchronize([self.app], self.catalog, True, self.home)
+        self.assertEqual(result["projects"][str(self.app)], "ERROR UPDATE_FAILED")
+        self.assertEqual(self.agents.read_bytes(), self.block)
+        self.assertEqual(local.read_bytes(), b"new private instruction")
+
+    def test_post_audit_flags_personal_changes_even_if_managed_blocks_match(self):
+        self.connect()
+        self.catalog[2]["vue"] = "# Vue\n- Changed"
+        original = sync.apply_checked
+
+        def edit(*args):
+            status = original(*args)
+            self.agents.write_bytes(self.agents.read_bytes() + b"\nLate edit")
+            self.target.write_bytes(self.target.read_bytes() + b"\nPersonal addition")
+            return status
+
+        with patch("sync_projects.apply_checked", side_effect=edit):
+            result = sync.synchronize([self.app], self.catalog, True, self.home)
+        self.assertEqual(result["projects"][str(self.app)], "ERROR PERSONAL_CHANGED")
+        self.assertEqual(result["global"], "ERROR PERSONAL_CHANGED")
+        self.assertTrue(self.agents.read_bytes().endswith(b"Late edit"))
+        self.assertTrue(self.target.read_bytes().endswith(b"Personal addition"))
+
+    def test_post_audit_rejects_unapplied_change(self):
+        config = self.root / "config.json"
+        config.write_bytes(json.dumps([str(self.app)]).encode())
+        self.catalog[2]["vue"] = "# Vue\n- Changed"
+        with patch("sys.argv", ["sync_projects.py", str(config), "--apply"]), \
+                patch("sync_projects.download", return_value=self.catalog[:3]), \
+                patch("sync_projects.apply_checked", return_value="UPDATED"):
+            self.assertEqual(sync.main(), 2)
+        self.assertIn("ERROR POST_CHECK", self.output.getvalue())
+
     def test_configuration(self):
         path = self.root / "config.json"
         paths = [str(self.app)]

@@ -18,6 +18,7 @@ from urllib.request import urlopen
 if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import doctor
 import install
 import project
 from install import LIMIT, REPO, is_redirect, read_optional
@@ -127,7 +128,7 @@ def check_index(root):
         raise ValueError("AGENTS.md уже в индексе или индекс недоступен")
 
 
-def sync_one(root, presets, rules, apply):
+def sync_one(root, presets, rules, apply, *, expected=None):
     if not root.is_absolute() or not root.is_dir() or is_redirect(root.lstat()):
         raise ValueError("Недоступная папка проекта")
     if (root / "AGENTS.override.md").exists():
@@ -136,6 +137,11 @@ def sync_one(root, presets, rules, apply):
     old = read_optional(path)
     if old is None:
         raise ValueError("Нет AGENTS.md")
+    if expected is not None:
+        local = read_optional(root / "AGENTS.local.md")
+        block = project.parse(old.decode())
+        if doctor.snapshot(old, block, local, block[1]) != expected:
+            raise ValueError("Инструкции изменились после проверки")
     args = argparse.Namespace(command="update")
     new, previous = project.plan(args, old, root / ".codex-rules", presets=presets, sources=rules)
     if len(new) > LIMIT:
@@ -155,21 +161,51 @@ def sync_one(root, presets, rules, apply):
     return "UPDATED"
 
 
+def apply_checked(root, home, catalog, expected):
+    if root == home:
+        data = read_optional(home / "AGENTS.md")
+        if data is None or install.digest(data) != expected.file:
+            raise ValueError("Глобальные инструкции изменились после проверки")
+        with redirect_stdout(io.StringIO()):
+            return install.sync_global(home, catalog[3], True)
+    return sync_one(root, *catalog[1:3], True, expected=expected)
+
+
 def synchronize(paths, catalog, apply, home=None):
-    revision, presets, rules = catalog[:3]
-    result = {"revision": revision, "projects": {}}
+    paths = list(paths)
+    original = {}
+    before = doctor.audit(paths, home, catalog, snapshots=original, check_project=sync_one)
+    result = {"revision": catalog[0], "projects": {}, "doctor": {"before": before}}
+    # При прежнем формате конфигурации не читаем и не меняем глобальный профиль.
+    targets = [(Path(path), result["projects"], str(path)) for path in paths]
     if home is not None:
-        try:
-            with redirect_stdout(io.StringIO()):
-                result["global"] = install.sync_global(home, catalog[3], apply)
-        except (OSError, ValueError) as error:
-            result["global"] = f"ERROR {error}"
-    for path in paths:
-        try:
-            status = sync_one(Path(path), presets, rules, apply)
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            status = f"ERROR {error}"
-        result["projects"][str(path)] = status
+        targets.insert(0, (home, result, "global"))
+    for root, output, key in targets:
+        row = before["global"] if root == home else before["projects"][key]
+        status = row["status"]
+        if status == "ERROR":
+            status = "ERROR " + row["warnings"][-1]
+        elif apply and status == "OUTDATED":
+            try:
+                status = apply_checked(root, home, catalog, original[root])
+            except (OSError, ValueError, subprocess.SubprocessError):
+                status = "ERROR UPDATE_FAILED"
+        output[key] = status
+
+    if apply:
+        current = {}
+        after = doctor.audit(paths, home, catalog, snapshots=current, check_project=sync_one)
+        result["doctor"]["after"] = after
+        for root, output, key in targets:
+            if output[key].startswith("ERROR"):
+                continue
+            row = after["global"] if root == home else after["projects"][key]
+            if row["status"] != "OK":
+                output[key] = "ERROR POST_CHECK"
+                continue
+            if current[root].protected != original[root].protected:
+                # Не откатываем чужую правку, появившуюся во время запуска.
+                output[key] = "ERROR PERSONAL_CHANGED"
     return result
 
 
@@ -185,7 +221,7 @@ def main():
         values = [*report["projects"].values(), report.get("global", "OK")]
         code = 2 if any(v.startswith("ERROR") for v in values) else int("OUTDATED" in values)
     except Exception as error:
-        report = {"error": f"{type(error).__name__}: {error}"}
+        report = {"error": type(error).__name__}
         code = 2
     report["time"] = datetime.now().astimezone().isoformat(timespec="seconds")
     report["apply"] = args.apply
