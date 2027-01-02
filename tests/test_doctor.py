@@ -258,6 +258,54 @@ class DoctorTest(unittest.TestCase):
         doctor.overlaps("Проверь интеграции", "## Тесты\n- Проверь таймер", "Do not start DB", warnings)
         self.assertEqual(warnings, ["REVIEW_LOCAL_LIMITS"])
 
+    def test_limits_review_is_private_and_bound_to_all_instructions(self):
+        self.connect()
+        self.target.write_bytes(self.target.read_bytes() + "\nПроверь интеграции".encode())
+        self.agents.write_bytes(b"Read AGENTS.local.md\n" + self.block)
+        local = self.app / "AGENTS.local.md"
+        local.write_bytes(b"Do not start SECRET")
+        warning = "REVIEW_LOCAL_LIMITS"
+        with patch("sys.argv", ["doctor.py", "--confirm-local-limits", "--github", "--json", str(self.app)]), \
+                patch("install.codex_home", return_value=self.home), \
+                patch("sync_projects.download", return_value=self.catalog):
+            self.assertEqual(doctor.main(), 0)
+        result = sync.synchronize([self.app], self.catalog, True, self.home)
+        for report in result["doctor"].values():
+            row = report["projects"][str(self.app)]
+            self.assertEqual(row["warnings"], ["VERIFY_MODULE vue"])
+            self.assertEqual(row["reviewed"], [warning])
+        for output in (self.output.getvalue(), json.dumps(result)):
+            self.assertNotIn("SECRET", output)
+            self.assertNotIn(install.digest(local.read_bytes()), output)
+        other = self.root / "Other"
+        other.mkdir()
+        (other / "AGENTS.md").write_bytes(self.agents.read_bytes())
+        (other / "AGENTS.local.md").write_bytes(local.read_bytes())
+        rows = doctor.audit([other], self.home, self.catalog)["projects"]
+        self.assertIn(warning, rows[str(other)]["warnings"])
+        doctor.confirm_local_limits(self.app, self.home, self.catalog)
+        for path in (self.target, self.agents, local):
+            original = path.read_bytes()
+            path.write_bytes(original + b"\nNew instruction")
+            row = doctor.audit([self.app], self.home, self.catalog)["projects"][str(self.app)]
+            self.assertIn(warning, row["warnings"])
+            path.write_bytes(original)
+        updated = sync.parse_catalog(snapshot(RULES), True)
+        updated[2]["vue"] = "# Vue\n- Other"
+        result = sync.synchronize([self.app], updated, True, self.home)
+        self.assertIn(warning, result["doctor"]["after"]["projects"][str(self.app)]["warnings"])
+
+    def test_limits_review_refuses_batch_or_unreferenced_local(self):
+        self.connect()
+        self.target.write_bytes(self.target.read_bytes() + "\nПроверь интеграции".encode())
+        (self.app / "AGENTS.local.md").write_bytes(b"Do not start services")
+        with self.assertRaises(ValueError):
+            doctor.confirm_local_limits(self.app, self.home, self.catalog)
+        with patch("sys.argv", ["doctor.py", "--all", "--confirm-local-limits"]), \
+                patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            doctor.main()
+        self.assertFalse((self.home / "codex-rules-reviews").exists())
+
     def test_cross_layer_duplicates_and_local_limits(self):
         self.connect()
         self.agents.write_bytes("- Правило\nAGENTS.local.md\n".encode() + self.block)
