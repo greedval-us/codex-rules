@@ -1,4 +1,4 @@
-"""Аудит инструкций без записи и запуска команд проекта. Python 3.8+."""
+"""Аудит инструкций без запуска команд проекта. По умолчанию только чтение. Python 3.8+."""
 
 import argparse
 import json
@@ -126,7 +126,7 @@ def check_stack(root, selected, personal, warnings):
 
 
 class Snapshot(NamedTuple):
-    # Только для сравнения в памяти. В отчёт и журнал суммы не попадают.
+    # В отчёт и журнал суммы не попадают.
     file: str
     protected: Tuple[str, str, str, str]
 
@@ -136,6 +136,31 @@ def snapshot(data, block, local=None, profile=""):
     protected = (install.digest(before), install.digest(after),
                  install.digest(local) if local is not None else "", profile)
     return Snapshot(install.digest(data), protected)
+
+
+def limits_review(home, root, global_hash, current):
+    # Отметка живёт в личном профиле, чтобы проект не мог подтвердить себя сам.
+    directory = home / "codex-rules-reviews"
+    project.check_state(directory)
+    key = install.digest(os.fsencode(os.path.normcase(root)))
+    _, _, local_hash, _ = current.protected
+    context = ["limits-v1", key, global_hash, current.file, local_hash]
+    return directory / (key + ".limits"), install.digest(json.dumps(context).encode()).encode()
+
+
+def confirm_local_limits(root, home, catalog):
+    snapshots = {}
+    report = audit([root], home, catalog, snapshots=snapshots)
+    row = report["projects"][str(root)]
+    if "REVIEW_LOCAL_LIMITS" in row.get("reviewed", []):
+        return
+    if (report["global"]["status"] != "OK" or row["status"] != "OK"
+            or "LOCAL_NOT_REFERENCED" in row["warnings"]
+            or "REVIEW_LOCAL_LIMITS" not in row["warnings"]):
+        raise ValueError("Нет доступного для подтверждения REVIEW_LOCAL_LIMITS")
+    path, value = limits_review(home, root, snapshots[home].file, snapshots[root])
+    with install.writer_lock(path.parent):
+        project.save(path, value, install.read_optional(path))
 
 
 def audit_global(home, global_rules, limit, global_info, snapshots):
@@ -221,8 +246,18 @@ def audit(paths, home, catalog, limit=24000, *, snapshots=None, check_project=No
             overlaps(global_text, block[3], local, warnings)
             reason = "CHECK_MANIFEST"
             check_stack(root, set(modules), personal, warnings)
+            check_review = (home is not None and report["global"]["status"] == "OK" and info["status"] == "OK"
+                            and "REVIEW_LOCAL_LIMITS" in warnings and "LOCAL_NOT_REFERENCED" not in warnings)
+            if snapshots is not None or check_review:
+                current = snapshot(data, block, local_data, block[1])
+            if check_review:
+                reason = "CHECK_LIMITS_REVIEW"
+                path, expected = limits_review(home, root, install.digest(global_text.encode()), current)
+                if install.read_optional(path) == expected:
+                    warnings.remove("REVIEW_LOCAL_LIMITS")
+                    info["reviewed"] = ["REVIEW_LOCAL_LIMITS"]
             if snapshots is not None:
-                snapshots[root] = snapshot(data, block, local_data, block[1])
+                snapshots[root] = current
         except (OSError, ValueError, subprocess.SubprocessError):
             # Не выводим исключения с фрагментами приватных файлов.
             info["status"] = "ERROR"
@@ -233,7 +268,9 @@ def audit(paths, home, catalog, limit=24000, *, snapshots=None, check_project=No
 def main():
     import sync_projects as sync
 
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--confirm-local-limits", action="store_true",
+                        help="Сохранить в личном профиле результат ручной сверки ограничений одного проекта")
     parser.add_argument("--all", action="store_true", help="Прочитать список CodexRulesSync")
     parser.add_argument("--config", type=Path, help="Путь к projects.json")
     parser.add_argument("--github", action="store_true", help="Сверить с main вместо локального клона")
@@ -241,6 +278,8 @@ def main():
     parser.add_argument("--max-bytes", type=int, default=24000)
     parser.add_argument("paths", nargs="*", type=Path)
     args = parser.parse_args()
+    if args.confirm_local_limits and len(args.paths) != 1:
+        parser.error("Подтверждение ограничений требует одного явного пути")
     if bool(args.paths) == bool(args.all or args.config) or args.max_bytes < 1:
         parser.error("Укажи каталоги или --all/--config и положительный порог размера")
     try:
@@ -255,6 +294,8 @@ def main():
             {k: p.read_text(encoding="utf-8") for k, p in project.RULES.items()},
             install.get_rules(True),
         )
+        if args.confirm_local_limits:
+            confirm_local_limits(Path(paths[0]), home, catalog)
         result = audit(paths, home, catalog, args.max_bytes)
     except Exception as error:
         print(f"ERROR {type(error).__name__}. Проверь конфигурацию и источник правил.", file=sys.stderr)
@@ -271,6 +312,7 @@ def main():
             print("All project paths", *sorted(repeated))
         for name, row in rows:
             print(row["status"], name, row.get("bytes", "-"),
+                  *("REVIEWED " + w for w in row.get("reviewed", [])),
                   *(w for w in row["warnings"] if w not in repeated))
     return max({"OK": 0, "OUTDATED": 1, "ERROR": 2}[row["status"]] for _, row in rows)
 
